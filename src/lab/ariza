@@ -1,0 +1,45 @@
+#!/bin/bash
+# /usr/local/sbin/ariza - Laboratuvar ariza ac/kapat betigi
+# Kullanim: sudo ariza ac <tur>   |   sudo ariza kapat <tur>
+# Turler: dns_error service_down firewall_block app_error (sunucu)
+#         congestion packet_loss (router)   gateway_error (istemci)
+set -e
+islem="$1"
+tur="$2"
+
+case "$tur:$islem" in
+  dns_error:ac)       systemctl stop dnsmasq ;;
+  dns_error:kapat)    systemctl start dnsmasq ;;
+
+  service_down:ac)    systemctl stop nginx ;;
+  service_down:kapat) systemctl start nginx ;;
+
+  firewall_block:ac)
+    iptables -C INPUT -p tcp --dport 80 -j DROP 2>/dev/null \
+      || iptables -I INPUT 1 -p tcp --dport 80 -j DROP ;;
+  firewall_block:kapat)
+    while iptables -D INPUT -p tcp --dport 80 -j DROP 2>/dev/null; do :; done ;;
+
+  app_error:ac)
+    rm -f /etc/nginx/sites-enabled/default
+    ln -sf /etc/nginx/sites-available/ariza500 /etc/nginx/sites-enabled/ariza500
+    nginx -t -q && systemctl reload nginx ;;
+  app_error:kapat)
+    rm -f /etc/nginx/sites-enabled/ariza500
+    ln -sf /etc/nginx/sites-available/default /etc/nginx/sites-enabled/default
+    nginx -t -q && systemctl reload nginx ;;
+
+  congestion:ac)      tc qdisc replace dev enp0s8 root netem delay 150ms 50ms ;;
+  packet_loss:ac)     tc qdisc replace dev enp0s8 root netem loss 30% ;;
+  congestion:kapat|packet_loss:kapat)
+    tc qdisc del dev enp0s8 root 2>/dev/null || true ;;
+
+  gateway_error:ac)    ip route replace default via 192.168.50.99 ;;
+  gateway_error:kapat) ip route replace default via 192.168.50.1 ;;
+
+  *)
+    echo "Kullanim: sudo ariza ac|kapat <tur>"
+    exit 1 ;;
+esac
+
+echo "tamam: $tur $islem ($(hostname))"
